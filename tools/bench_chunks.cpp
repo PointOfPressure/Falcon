@@ -6,7 +6,10 @@
 // the ones that have all their neighbours. Prints the time per chunk and a hash of every block, biome and light value: the hash is the same for any T and must stay the same
 // when something is only made faster. FALCON_PROFILE_WORLDGEN=1 adds where the time of the terrain went. It reads the game's data the way the tests do (locateAssets).
 #include "falcon/assets/asset_locator.hpp"
+#include "falcon/assets/resource_manager.hpp"
 #include "falcon/platform/sampling_profiler.hpp"
+#include "falcon/render/block_models.hpp"
+#include "falcon/world/mesher.hpp"
 #include "falcon/world/block_registry.hpp"
 #include "falcon/world/chunk.hpp"
 #include "falcon/world/decoration.hpp"
@@ -435,10 +438,13 @@ int main(int argc, char** argv) {
                     stats.passMs / static_cast<double>(std::max(1L, stats.passJobs)));
     }
 
+    std::vector<std::shared_ptr<const falcon::ChunkLight>> lights(static_cast<std::size_t>(count));
     if (withLight) {
         falcon::Level level;
         for (int i = 0; i < count; ++i) level.putChunk({baseX + i % size, baseZ + i / size}, chunks[static_cast<std::size_t>(i)]);
         std::vector<std::uint64_t> lightHashes(static_cast<std::size_t>(count), 0);
+        double lightWall = 1e30;
+        for (int round = 0; round < 5; ++round) {
         std::atomic<int> nextLight{0};
         if (samplePhase == "light") falcon::profiler::start();
         const auto lightStart = Clock::now();
@@ -451,17 +457,71 @@ int main(int argc, char** argv) {
                     if (x == 0 || z == 0 || x == size - 1 || z == size - 1) continue;  // needs all eight neighbours
                     const auto light = falcon::computeChunkLight(falcon::snapshotLightInput(level, baseX + x, baseZ + z));
                     lightHashes[static_cast<std::size_t>(i)] = hashLight(baseX + x, baseZ + z, *light);
+                    lights[static_cast<std::size_t>(i)] = light;
                 }
             });
         }
         for (std::thread& t : lightPool) t.join();
-        const double lightWall = millisSince(lightStart);
+        lightWall = std::min(lightWall, millisSince(lightStart));
         if (samplePhase == "light") falcon::profiler::finish();
+        }
         const int lit = (size - 2) * (size - 2);
         std::uint64_t lightTotal = 0;
         for (const std::uint64_t h : lightHashes) lightTotal += h;
         std::printf("light of %d chunks: %.2f ms of wall time per chunk, %.2f ms of thread time per chunk; light hash %016llx\n", lit, lightWall / lit, lightWall * threads / lit,
                     static_cast<unsigned long long>(lightTotal));
+    }
+
+    if (withLight && size > 4) {  // the meshes of every section of the chunks whose neighbours are all lit
+        falcon::installBlockRegistry(registry);
+        const falcon::ResourceManager resources(assets.location->root);
+        falcon::BlockModels models(resources, *registry);
+        falcon::Level level;
+        for (int i = 0; i < count; ++i) {
+            chunks[static_cast<std::size_t>(i)]->light = lights[static_cast<std::size_t>(i)];
+            level.putChunk({baseX + i % size, baseZ + i / size}, chunks[static_cast<std::size_t>(i)]);
+        }
+        std::vector<falcon::SectionNeighborhood> jobs;
+        for (int z = 2; z < size - 2; ++z) {
+            for (int x = 2; x < size - 2; ++x) {
+                for (int s = 0; s < falcon::kSectionCount; ++s) jobs.push_back(falcon::snapshotNeighborhood(level, baseX + x, s, baseZ + z));
+            }
+        }
+        const int meshed = (size - 4) * (size - 4);
+        double best = 1e30;
+        std::uint64_t meshTotal = 0, quads = 0;
+        for (int round = 0; round < 6; ++round) {  // round 0 bakes the models and is not counted
+            std::atomic<int> nextJob{0};
+            std::atomic<std::uint64_t> hashSum{0}, quadSum{0};
+            const auto t0 = Clock::now();
+            std::vector<std::thread> meshPool;
+            for (unsigned t = 0; t < threads; ++t) {
+                meshPool.emplace_back([&] {
+                    for (int j = nextJob++; j < static_cast<int>(jobs.size()); j = nextJob++) {
+                        const int section = j % falcon::kSectionCount, column = j / falcon::kSectionCount;
+                        const int x = 2 + column % (size - 4), z = 2 + column / (size - 4);
+                        const falcon::SectionMesh m = falcon::meshSection(jobs[static_cast<std::size_t>(j)], models, (baseX + x) * 16, falcon::kMinY + section * 16, (baseZ + z) * 16);
+                        quadSum += (m.opaque.size() + m.cutout.size() + m.translucent.size()) / 4;
+                        if (round != 0) continue;
+                        Hasher h;
+                        h.add(static_cast<std::uint64_t>(j));
+                        h.add(m.visibility);
+                        for (const auto* list : {&m.opaque, &m.cutout, &m.translucent}) {
+                            h.add(list->size());
+                            const auto* bytes = reinterpret_cast<const unsigned char*>(list->data());
+                            for (std::size_t k = 0; k < list->size() * sizeof(falcon::MeshVertex); ++k) h.add(bytes[k]);
+                        }
+                        hashSum += h.h;
+                    }
+                });
+            }
+            for (std::thread& t : meshPool) t.join();
+            if (round == 0) meshTotal = hashSum;
+            else best = std::min(best, millisSince(t0));
+            quads = quadSum;
+        }
+        std::printf("mesh of %d chunks: %.2f ms of wall time per chunk, %.2f ms of thread time per chunk; %llu quads; mesh hash %016llx\n", meshed, best / meshed,
+                    best * threads / meshed, static_cast<unsigned long long>(quads), static_cast<unsigned long long>(meshTotal));
     }
     return 0;
 }
