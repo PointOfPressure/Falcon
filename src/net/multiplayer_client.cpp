@@ -81,17 +81,23 @@ int inventorySlotOfMenu(int menu) {
     return -1;
 }
 
-// The block entity list of a chunk packet, stepped over to reach the light after it. ClientboundLevelChunkPacketData$BlockEntityInfo is BYTE (the x and z, four bits each),
+// The block entity list of a chunk packet, before the light. ClientboundLevelChunkPacketData$BlockEntityInfo is BYTE (the x and z, four bits each),
 // SHORT (y), the block entity type (a number of the block entity registry) and OPTIONAL_COMPOUND_TAG, and a tag on the network is NbtIo.writeAnyTag: the type byte and then
-// the payload, with no name for the root and no length in front of it. Nothing is done with the block entities themselves yet.
-bool skipBlockEntities(Reader& r) {
+// the payload, with no name for the root and no length in front of it. `out` gets the ones that carry data, at their places in the chunk (cx, cz).
+struct ChunkBlockEntity {
+    int x, y, z;
+    NbtTag data;
+};
+bool readBlockEntities(Reader& r, int cx, int cz, std::vector<ChunkBlockEntity>& out) {
     const int count = r.varint();
     if (count < 0 || !r.ok) return false;
     for (int i = 0; i < count && r.ok; ++i) {
-        r.u8();      // the x and z of the block, four bits each
-        r.i16();     // y
+        const int xz = r.u8();
+        const int y = r.i16();
         r.varint();  // the type of the block entity
-        if (r.boolean()) (void)readNetworkNbt(r);
+        if (!r.boolean()) continue;
+        NbtTag data = readNetworkNbt(r);
+        if (r.ok) out.push_back({cx * 16 + (xz >> 4), y, cz * 16 + (xz & 15), std::move(data)});
     }
     return r.ok;
 }
@@ -1185,10 +1191,11 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
             const int cx = r.i32(), cz = r.i32();
             std::string error;
             if (auto chunk = decodeChunk(r, static_cast<int>(registry_.stateCount()), &biomeIds_, error)) {
-                // What is left is the block entities (not followed yet) and then the light. The light is the server's own - the light of every block it has changed, of
+                // What is left is the block entities and then the light. The light is the server's own - the light of every block it has changed, of
                 // torches and lava and of what the other players have built - so it is not worked out again here.
                 const std::size_t afterSections = r.left();
-                const bool noBlockEntities = skipBlockEntities(r);
+                std::vector<ChunkBlockEntity> blockEntities;
+                const bool noBlockEntities = readBlockEntities(r, cx, cz, blockEntities);
                 const std::size_t afterBlockEntities = r.left();
                 ChunkLightPatch patch;
                 const bool haveLight = noBlockEntities && readLight(r, patch);
@@ -1199,6 +1206,9 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
                 }
                 const bool lit = chunk->light != nullptr;
                 if (h.chunk) h.chunk({cx, cz}, std::move(chunk));
+                if (h.blockEntity) {
+                    for (const ChunkBlockEntity& e : blockEntities) h.blockEntity(e.x, e.y, e.z, e.data);
+                }
                 if (!lit) {  // (a packet whose light does not read: the chunk is lit here instead, so the world still shows, and the log says where it went wrong)
                     falcon::log::line("chunk %d, %d came without the light the server sent, so it is lit here instead (%zu bytes after the sections, %zu after the block entities, "
                                       "readable %d)\n", cx, cz, afterSections, afterBlockEntities, r.ok ? 1 : 0);
@@ -1218,6 +1228,21 @@ void MultiplayerClient::handlePlay(const Packet& p, RemoteHandler& h) {
         case 38: {  // forget_level_chunk
             const std::int64_t v = r.i64();
             if (h.forget) h.forget({static_cast<int>(static_cast<std::int32_t>(v & 0xFFFFFFFF)), static_cast<int>(static_cast<std::int32_t>(v >> 32))});
+            break;
+        }
+        case 6: {  // block_entity_data: the place, the type and the compound
+            int x, y, z;
+            unpackBlockPos(r.i64(), x, y, z);
+            r.varint();
+            const NbtTag data = readNetworkNbt(r);
+            if (r.ok && h.blockEntity) h.blockEntity(x, y, z, data);
+            break;
+        }
+        case 61: {  // open_sign_editor: the place, and whether it is the front that is to be written
+            int x, y, z;
+            unpackBlockPos(r.i64(), x, y, z);
+            const bool front = r.boolean();
+            if (r.ok && h.openSignEditor) h.openSignEditor(x, y, z, front);
             break;
         }
         case 8: {  // block_update
@@ -2540,6 +2565,15 @@ void MultiplayerClient::sendDig(int action, int x, int y, int z, int face) {
     w.u8(kProtocolDirection[face % 6]);
     w.varint(++sequence_);
     connection_.send(41, w.data);
+}
+
+void MultiplayerClient::sendSignUpdate(int x, int y, int z, bool front, const std::array<std::string, 4>& lines) {
+    if (phase_ != Phase::Play) return;
+    Writer w;
+    w.i64(packBlockPos(x, y, z));
+    w.boolean(front);
+    for (const std::string& line : lines) w.string(line);
+    connection_.send(62, w.data);  // (sign_update)
 }
 
 void MultiplayerClient::sendUseItemOn(int x, int y, int z, int face, double cx, double cy, double cz, bool offHand) {

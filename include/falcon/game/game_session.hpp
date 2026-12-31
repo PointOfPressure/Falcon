@@ -30,6 +30,7 @@
 #include "falcon/render/sprite_renderer.hpp"
 #include "falcon/render/particle_emitters.hpp"
 #include "falcon/render/player_body.hpp"
+#include "falcon/world/sign.hpp"
 #include "falcon/world/boat.hpp"
 #include "falcon/world/minecart.hpp"
 #include "falcon/world/block_containers.hpp"
@@ -348,6 +349,12 @@ public:
     void requestGameType(int gameType);
     void setGameType(int gameType);
     // True once after F3 + F4 asked for the game mode switcher: the in-game screen opens it.
+    // ---- signs (game_session_signs.cpp) ----
+    [[nodiscard]] bool consumeSignEditRequest() { return std::exchange(signEditRequested_, false); }
+    [[nodiscard]] bool signEditValid() const;  // the sign being written is still there and in reach
+    [[nodiscard]] std::array<std::string, 4> signEditLines() const;
+    [[nodiscard]] int signEditMaxWidth() const;
+    void finishSignEdit(const std::array<std::string, 4>& lines);
     [[nodiscard]] bool consumeGameModeSwitcherRequest() {
         const bool asked = switcherRequested_;
         switcherRequested_ = false;
@@ -1219,7 +1226,7 @@ private:
         std::function<void(Chunk&, int, int)> build;
         std::function<void()> activateBeard;  // this dimension's buildings as the generator's beardifier hook (its decorator's)
         std::shared_ptr<WorldEdits> edits;
-        NbtTag mobs, containers;
+        NbtTag mobs, containers, signs;
         std::vector<ItemEntity> items;
         std::vector<XpOrb> orbs;
         std::vector<Display> displays;  // the displays belong to the level they were summoned in, as the game's entities do
@@ -1766,6 +1773,33 @@ private:
     std::unique_ptr<RemoteMenu> remoteMenu_;  // the container a server opened (kept after it is closed, so that nothing points at a menu that is gone)
     std::string remoteMenuTitle_;
     StyledText remoteMenuStyledTitle_;
+    struct SignEditTarget {
+        std::array<int, 3> pos{};
+        bool front = true;
+    };
+    // A glyph of a sign's text, its corners relative to the block.
+    struct SignQuad {
+        const Texture2D* page = nullptr;
+        std::array<std::array<float, 3>, 4> corners{};
+        std::array<float, 4> uv{};
+        std::array<float, 3> tint{};
+    };
+    struct SignMesh {
+        std::uint64_t revision = 0;
+        Block block{};
+        const Font* font = nullptr;
+        SignFrame frame;
+        std::array<std::vector<SignQuad>, 2> letters, outline;  // front, back
+        std::array<bool, 2> glows{};
+    };
+    bool useSign(ItemStack& stack, const BlockHit& hit);
+    void openSignEditor(const std::array<int, 3>& pos, bool front);
+    void buildSignFace(const SignFrame& frame, const SignText& text, bool front, const Font& font, std::vector<SignQuad>& letters, std::vector<SignQuad>& outline) const;
+    void renderSigns(const std::array<double, 3>& camPos);
+    Signs signs_;
+    std::map<std::array<int, 3>, SignMesh> signMeshes_;
+    std::optional<SignEditTarget> signEdit_;
+    bool signEditRequested_ = false;
     BlockStorages storages_;                                // what the chests, furnaces ... of this world hold
     std::map<std::array<int, 3>, int> hopperCooldowns_;     // ticks until each hopper may move an item again
     SimpleContainer enderChest_{27};                        // the player's own ender chest (the same behind every ender chest block)

@@ -1253,6 +1253,7 @@ void WorldRenderer::updateLightmap() {
             texel[1] = color[1];
             texel[2] = color[2];
             texel[3] = 1.0f;
+            lightmapTexels_[static_cast<std::size_t>(b * 16 + s)] = {color[0], color[1], color[2]};
         }
     }
     gl::ActiveTexture(gl::TEXTURE0 + 2);

@@ -268,6 +268,8 @@ struct RemoteHandler {
     std::function<void(ChunkPos, std::shared_ptr<Chunk>)> chunk;
     std::function<void(ChunkPos, const ChunkLightPatch&)> light;  // the sections of a chunk whose light the server sent again (a block was placed or broken there)
     std::function<void(ChunkPos)> forget;
+    std::function<void(int x, int y, int z, const NbtTag& data)> blockEntity;  // a block entity's data, in a chunk or on its own (only signs read it)
+    std::function<void(int x, int y, int z, bool front)> openSignEditor;
     std::function<void(int, int, int, Block)> block;
     // The server moves the player: absolute values (the relative parts have been resolved). The player must be moved to these and left like this.
     // `relative` has a bit for every part that is added to what the player has (x 1, y 2, z 4, yaw 8, pitch 16, dx 32, dy 64, dz 128).
@@ -476,6 +478,7 @@ public:
     void sendRespawn();
     void sendHeldSlot(int slot);
     void sendDig(int action, int x, int y, int z, int face);  // kActionStartDestroy, kActionAbortDestroy or kActionStopDestroy
+    void sendSignUpdate(int x, int y, int z, bool front, const std::array<std::string, 4>& lines);
     void sendUseItemOn(int x, int y, int z, int face, double cx, double cy, double cz, bool offHand = false);
     // The player uses something on an entity (ServerboundInteractPacket): the point that was hit, relative to the entity, and whether sneaking. A boat is boarded, a villager trades,
     // a frame takes the item, an armor stand is dressed ... all of it by the server's answer.

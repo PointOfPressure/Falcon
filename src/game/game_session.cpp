@@ -794,6 +794,8 @@ void GameSession::loadSave() {
     loadHangings(saved.hangings);
     loadModEntities(saved.modEntities);  // (the mod entities that asked to be kept, in the dimension the world was left in)
     storages_.fromNbt(saved.containers);
+    signs_.fromNbt(saved.signs);
+    signMeshes_.clear();
     maps_.fromNbt(saved.maps);  // (the maps of the Overworld: this file is its own)
     for (const auto& [slot, stack] : saved.enderChest) enderChest_.item(slot) = stack;
     for (const auto& [rule, value] : saved.gameRules) {  // /gamerule settings come back and take effect again
@@ -868,6 +870,7 @@ void GameSession::save(bool inBackground) {
     out.hangings = dims_[0].hangings;
     out.modEntities = dims_[0].modEntities;
     out.containers = dims_[0].containers;
+    out.signs = dims_[0].signs;
     out.maps = dims_[0].maps;
     for (int slot = 0; slot < enderChest_.size(); ++slot) {
         if (!enderChest_.item(slot).isEmpty()) out.enderChest.emplace_back(slot, enderChest_.item(slot));
@@ -908,6 +911,7 @@ void GameSession::save(bool inBackground) {
         other.hangings = dim.hangings;
         other.modEntities = dim.modEntities;
         other.containers = dim.containers;
+        other.signs = dim.signs;
         other.maps = dim.maps;
         other.mobs = dim.mobs;
         other.modData = dim.modData;
@@ -1134,6 +1138,10 @@ bool GameSession::setBlock(int x, int y, int z, Block block) {
     // physics and redstone cascades for each of its nine blocks, which made the first End portal fill stall the game.
     if (portalEdit_) return true;
     if (mobSim_) mobSim_->blockUpdated(x, y, z, old, block);  // (ServerLevel.sendBlockUpdated: navigators near a changed collision shape re-plan)
+    if (registry_->type(old).name != registry_->type(block).name) {  // (the text goes with the sign)
+        signs_.erase({x, y, z});
+        signMeshes_.erase({x, y, z});
+    }
     storageBlockReplaced(old, block, x, y, z);  // (a chest that goes spills what it held)  // on a server what happens to the neighbours is the server's to say (it sends the changes)
     if (isBlockNamed(block, "hopper") && !isBlockNamed(old, "hopper")) storages_.ensure({x, y, z}, StorageKind::Hopper);  // (it works from the moment it is down)
     if (isBlockNamed(block, "spawner") && !isBlockNamed(old, "spawner")) {
@@ -1313,6 +1321,7 @@ void GameSession::reloadResources() {
     body_.reset();  // (ensurePlayerBody makes it when it is next wanted)
     if (!error.empty()) falcon::log::line("resource packs: %s\n", error.c_str());
     frameIcons_.clear();
+    signMeshes_.clear();  // (they point into the font's pages)
     modEntityTextures_.clear();
     beaconBeamTried_ = crystalBeamTried_ = lecternBookTried_ = false;
 }

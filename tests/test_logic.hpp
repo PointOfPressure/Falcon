@@ -39,6 +39,7 @@ void testEnchanting();
 void testVillagers();
 void testAnimals();
 void testWeather();
+void testSigns();  // (test_logic_signs.cpp)
 void testSnowLayers();
 void testSnowfall();
 void testSnowMeltsInLight();

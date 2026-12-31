@@ -349,6 +349,10 @@ public:
     [[nodiscard]] bool isBlockInRenderedChunk(int x, int z) const;
     // True if the chunk is rendered and currently in the view frustum / visible to the camera.
     [[nodiscard]] bool isChunkVisible(int chunkX, int chunkZ) const;
+    // Whether a box, given relative to the camera, is inside the view frustum of the last frame.
+    [[nodiscard]] bool isBoxInView(const std::array<float, 3>& lo, const std::array<float, 3>& hi) const { return lastFrustum_.mayContain(lo, hi); }
+    // The light map's colour for a block light and a sky light level (0..15), for what is coloured on the CPU.
+    [[nodiscard]] std::array<float, 3> lightmapColor(int block, int sky) const { return lightmapTexels_[static_cast<std::size_t>(std::clamp(block, 0, 15) * 16 + std::clamp(sky, 0, 15))]; }
 
     // Draws the sky and the blocks. The framebuffer must be cleared (depth too); this leaves depth test on. `afterOpaque` runs after the
     // opaque and cutout blocks and before the see-through ones: it is where the entities go, so water and glass blend over them as the game does.
@@ -597,6 +601,7 @@ private:
     bool cloudsOn_ = false, cloudsThick_ = false;
     int cloudDistance_ = 128;
     [[nodiscard]] bool lightmapSkyChanged() const;
+    std::array<std::array<float, 3>, 256> lightmapTexels_{};  // the light map picture, kept for lightmapColor()
     std::array<float, 7> lightmapSky_{};  // the sky factor and colour and the ambient light the light map picture was made for
     gl::GLint lineViewProj_ = -1;
     gl::GLuint indexBuffer_ = 0;

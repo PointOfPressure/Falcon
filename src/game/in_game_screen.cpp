@@ -7,6 +7,7 @@
 #include "falcon/game/mod_screen.hpp"
 #include "falcon/game/options_screen.hpp"
 #include "falcon/game/progress_screens.hpp"
+#include "falcon/game/sign_edit_screen.hpp"
 #include "falcon/jvm/mod_runtime.hpp"
 
 namespace falcon {
@@ -21,6 +22,7 @@ void InGameScreen::render(GuiGraphics& graphics, int, int, const FrameTime& time
         services_.session->renderLoading(graphics, width_, height_, time.deltaTicks);  // "Loading terrain..." until the world is ready
         return;
     }
+    if (services_.session->consumeSignEditRequest()) navigator_.push(std::make_unique<SignEditScreen>(navigator_, services_));
     services_.session->renderHud(graphics, width_, height_);
 }
 

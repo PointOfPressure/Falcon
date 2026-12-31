@@ -40,7 +40,7 @@ Caveat: the docs are partly stale or self-contradictory; exact conflicts are lis
 
 ## Blocks, redstone, interactions, weather
 
-- Signs cannot be written on; scaffolding climbing not done; mobs don't trample farmland; sculk sensors hear sneaking/spectating players.
+- Sign text is not copied by `/clone` and cannot be read or written by `/data`; scaffolding climbing not done; mobs don't trample farmland; sculk sensors hear sneaking/spectating players.
 - Cauldron gaps: leather-dye washing, mob damage from lava cauldron.
 - Powder snow gaps: doesn't melt near light, bucket doesn't leave a block, mobs don't freeze.
 - Snow/ice: `frozen` snowy-grass texture missing; blowing snow, frost-walker/snow-golem trails missing; frosted ice aging/melting not modelled.

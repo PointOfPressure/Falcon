@@ -210,6 +210,7 @@ struct WorldSave {
     int rainTime = 0;          // ticks until the rain turns over
     int thunderTime = 0;       // ticks until the thunder turns over
     int clearWeatherTime = 0;  // ticks of clear sky /weather asked for
+    NbtTag signs;                                  // the signs' text (Signs::toNbt); type End: none stored
     NbtTag containers;                             // what the chests, furnaces ... hold (BlockStorages::toNbt); type End: none stored
     NbtTag maps;                                   // the maps of this dimension (MapStore::toNbt); type End: none stored
     std::vector<std::pair<int, ItemStack>> enderChest;  // (slot, stack) of the player's ender chest

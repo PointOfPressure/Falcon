@@ -996,3 +996,16 @@ end with where the change would go.
     and `key.socialInteractions` (P) have no screen.
   * A creative picker tab throws the carried stack out on an outside click like the survival inventory;
     in the game the same, but it also tells the server (`handleCreativeModeItemDrop`).
+
+## Signs
+
+A sign put down opens to be written on, and a right click on one opens the face you stand before. Four lines, each as wide as the board takes (90 font pixels, 60 on a
+hanging sign). A dye colours a face that has text, a glow ink sac makes it glow, an ink sac puts the glow out, and honeycomb waxes the sign against all changes. Sneak
+with something in hand to place against a sign instead. The text is saved with the world in the block entity's own shape (`front_text`, `back_text`, `is_waxed`), and a
+server's signs are read from its block entity data (`world/sign.hpp`, `game/game_session_signs.cpp`).
+
+Drawing: a face's glyph quads are built once per change and reused. Text is skipped past 48 blocks, outside the view, and on the face turned away; the rim of glowing
+text is drawn within 16 blocks. All signs share one draw call per font page and pass.
+
+Not done: the text of signs inside generated structures, `/data` on signs, text carried by `/clone` or a picked block, chat filtering and the click commands a sign's text can
+carry. The multiplayer side has not been run against a server.

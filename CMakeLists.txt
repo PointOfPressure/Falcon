@@ -545,6 +545,7 @@ add_library(falcon_core
     src/world/item_entity.cpp
     src/world/xp_orb.cpp
     src/world/display.cpp
+    src/world/sign.cpp
     src/world/mod_entity.cpp
     src/world/day_cycle.cpp
     src/world/weather.cpp
@@ -748,6 +749,7 @@ add_library(falcon_core
     src/game/game_session_weather.cpp
     src/game/game_session_render.cpp
     src/game/game_session_displays.cpp
+    src/game/game_session_signs.cpp
     src/game/game_session_mod_entities.cpp
     src/game/fps_test.cpp
     src/game/game_session_debug.cpp
@@ -766,6 +768,7 @@ add_library(falcon_core
     src/game/create_world_screen.cpp
     src/game/data_pack_screen.cpp
     src/game/edit_world_screen.cpp
+    src/game/sign_edit_screen.cpp
     src/game/falcon_extras_screen.cpp
     src/game/join_multiplayer_screen.cpp
     src/game/server_screens.cpp

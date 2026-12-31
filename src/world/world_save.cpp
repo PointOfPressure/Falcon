@@ -760,6 +760,7 @@ NbtTag saveToNbt(const WorldSave& save) {
         root.put("modEntities", NbtTag::ofList(std::move(modEntities)));
     }
     if (save.containers.type == NbtTag::Type::List) root.put("containers", save.containers);
+    if (save.signs.type == NbtTag::Type::List && !save.signs.items.empty()) root.put("signs", save.signs);
     if (save.maps.type == NbtTag::Type::List && !save.maps.items.empty()) root.put("maps", save.maps);
     {
         std::vector<NbtTag> ender;
@@ -1036,6 +1037,7 @@ void loadSaveNbt(const NbtTag& root, WorldSave& loaded) {
             loaded.modEntities.push_back(std::move(e));
         }
     }
+    if (const NbtTag* s = root.get("signs"); s != nullptr && s->type == NbtTag::Type::List) loaded.signs = *s;
     if (const NbtTag* c = root.get("containers"); c != nullptr && c->type == NbtTag::Type::List) loaded.containers = *c;
     if (const NbtTag* m = root.get("maps"); m != nullptr && m->type == NbtTag::Type::List) loaded.maps = *m;
     if (const NbtTag* ender = root.get("enderChest"); ender != nullptr) {

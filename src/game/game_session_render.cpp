@@ -390,6 +390,7 @@ void GameSession::renderWorld(int framebufferWidth, int framebufferHeight) {
         renderFishingRod(cam);
         renderPotions(camPos);
         renderTestMobs(camPos);
+        renderSigns(camPos);
         renderDisplays(camPos);  // the block, item and text displays, and the entities a mod spawned
         renderModEntities(camPos);  // the entities a mod summoned, which the world moves: a block, an item or the mod's own boxes
         // (a pack can turn the beams off in shaders.properties: "beacon=off")

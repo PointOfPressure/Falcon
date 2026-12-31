@@ -434,10 +434,24 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
         s.horizontalCollision = player_.horizontalCollision;
         return s;
     };
-    h.chunk = [this](ChunkPos pos, std::shared_ptr<Chunk> chunk) { renderer_.receiveChunk(pos, std::move(chunk)); };
+    h.chunk = [this](ChunkPos pos, std::shared_ptr<Chunk> chunk) {
+        signs_.eraseChunk(pos.x, pos.z);  // (its block entities follow)
+        renderer_.receiveChunk(pos, std::move(chunk));
+    };
+    h.blockEntity = [this](int x, int y, int z, const NbtTag& data) {
+        if (auto sign = signFromNbt(data)) signs_.set({x, y, z}, std::move(*sign));
+    };
+    h.openSignEditor = [this](int x, int y, int z, bool front) { openSignEditor({x, y, z}, front); };
     h.light = [this](ChunkPos pos, const ChunkLightPatch& patch) { renderer_.receiveLight(pos, patch); };
-    h.forget = [this](ChunkPos pos) { renderer_.forgetChunk(pos); };
-    h.block = [this](int x, int y, int z, Block b) { renderer_.setBlock(x, y, z, b); };
+    h.forget = [this](ChunkPos pos) {
+        signs_.eraseChunk(pos.x, pos.z);
+        std::erase_if(signMeshes_, [&](const auto& m) { return (m.first[0] >> 4) == pos.x && (m.first[2] >> 4) == pos.z; });
+        renderer_.forgetChunk(pos);
+    };
+    h.block = [this](int x, int y, int z, Block b) {
+        if (!isSignBlockName(registry_->type(b).name)) signs_.erase({x, y, z});
+        renderer_.setBlock(x, y, z, b);
+    };
     h.teleport = [this](double x, double y, double z, double dx, double dy, double dz, float yaw, float pitch, int relative) {
         // PositionMoveRotation.calculateAbsolute, the rule the server itself uses (net::resolveTeleport): what is relative is added,
         // what is not is the packet's own value, the pitch is clamped, and with ROTATE_DELTA the motion turns with the body.
@@ -510,6 +524,9 @@ bool GameSession::connectRemote(const std::string& host, int port, const std::st
     h.newWorld = [this]() {  // the server moved the player to another world: the chunks of the old one go, and the player has to be put somewhere and say it is loaded again
         pickups_.clear();
         renderer_.forgetAllChunks();
+        signs_.clear();
+        signMeshes_.clear();
+        signEdit_.reset();
         loadedSent_ = false;
         remoteTeleported_ = false;
         if (boat_ || ridingEntity_ >= 0) leaveVehicle();

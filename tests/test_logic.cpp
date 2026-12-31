@@ -31,6 +31,7 @@ int main() {
     testVillagers();
     testAnimals();
     testWeather();
+    testSigns();
     testSnowLayers();
     testSnowfall();
     testSnowMeltsInLight();

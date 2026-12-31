@@ -1042,6 +1042,15 @@ void GameSession::interact(double dt, bool active) {
             swingArm(useOffHand);
             return;
         }
+        // SignBlock.useItemOn: a sign takes the click (sneaking with something in the hand puts it down instead, and a hanging sign hangs under another).
+        if (target_ && !(player_.sneaking && !useStack.isEmpty()) && isSignBlockName(registry_->type(renderer_.level().block(target_->x, target_->y, target_->z)).name) &&
+            !(!useStack.isEmpty() && useStack.type().name.ends_with("_hanging_sign") && target_->face == kDown)) {
+            if (remote_ || useSign(useStack, *target_)) {  // (a server was told of the click already, and answers for the sign)
+                swingArm(useOffHand);
+                placeCooldown_ = kPlaceDelay;
+                return;
+            }
+        }
         // A block that answers the click (a chest, a furnace, a brewing stand) takes it before the item does: the game's useItemOn
         // runs before Item.use, so a potion in the hand opens the stand it is clicked on instead of being drunk at it.
         if (target_ && !player_.sneaking && useBlockContainer(target_->x, target_->y, target_->z)) {
@@ -1505,6 +1514,8 @@ void GameSession::interact(double dt, bool active) {
             // A sculk sensor within eight blocks hears the block go down (VibrationSystem: BLOCK_PLACE).
             if (redstone_) redstone_->vibrate(place[0], place[1], place[2], vibration::blockPlace);
             if (!remote_) connectChest(place[0], place[1], place[2]);  // a chest next to a single chest makes a double one
+            // SignItem.updateCustomBlockEntityTag: a sign put down opens to be written on.
+            if (!remote_ && isSignBlockName(registry_->type(placed).name)) openSignEditor({place[0], place[1], place[2]}, true);
             swingArm(offhand);
             {  // the place sound of the new block
                 const std::array<double, 3> where = {place[0] + 0.5, place[1] + 0.5, place[2] + 0.5};
