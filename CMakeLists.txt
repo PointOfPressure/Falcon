@@ -24,7 +24,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # Android: the game and the launcher are two libraries of one app (android/), built with the NDK's toolchain file. No tests run on the build machine.
 if(ANDROID)
     set(FALCON_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(FALCON_VULKAN OFF CACHE BOOL "" FORCE)
 endif()
 
 # Release unless asked otherwise: dist/ is what gets played, and a Debug exe is ten times bigger.

@@ -71,14 +71,20 @@ std::string_view graphicsApiName(GraphicsApi api) {
 
 std::string_view graphicsApiRequirement(GraphicsApi api) {
     const ApiRow* row = rowOf(api);
+#ifdef __ANDROID__
+    if (api == GraphicsApi::OpenGL) return "OpenGL ES 3.2";
+#endif
     return row != nullptr ? row->requirement : std::string_view{};
 }
 
 bool graphicsApiFitsPlatform(GraphicsApi api) {
     const ApiRow* row = rowOf(api);
     if (row == nullptr) return false;
-#ifdef _WIN32
+#if defined(_WIN32)
     return true;
+#elif defined(__ANDROID__)
+    // (OpenGL ES and Vulkan are what a phone has: there is no 3.1 core profile to ask for, and nothing for the processor's picture to be shown through)
+    return api == GraphicsApi::OpenGL || api == GraphicsApi::Vulkan;
 #else
     return !row->windowsOnly;
 #endif
@@ -107,7 +113,7 @@ std::string graphicsApiTooltip(GraphicsApi api) {
     if (!graphicsApiCompiled(api)) {
         text += "\n\nThis build has no " + std::string(graphicsApiId(api)) + " renderer, so the game draws with OpenGL (your choice is remembered).";
     } else {
-        text += std::string(row->tooltip) + "\n\nNeeds " + std::string(row->requirement) + ".";
+        text += std::string(row->tooltip) + "\n\nNeeds " + std::string(graphicsApiRequirement(api)) + ".";
     }
     return text;
 }
@@ -115,7 +121,12 @@ std::string graphicsApiTooltip(GraphicsApi api) {
 std::vector<GraphicsApi> graphicsApiChoices() {
     std::vector<GraphicsApi> choices;
     for (const ApiRow& row : kApis) {
-        if (graphicsApiFitsPlatform(row.api)) choices.push_back(row.api);
+        if (!graphicsApiFitsPlatform(row.api)) continue;
+#ifdef __ANDROID__
+        // A phone is offered only what it can start: Vulkan asks its driver for 1.3 and for what the renderer reads.
+        if (row.api != GraphicsApi::OpenGL && !gfxBackendUsable(row.api, nullptr)) continue;
+#endif
+        choices.push_back(row.api);
     }
     return choices;
 }

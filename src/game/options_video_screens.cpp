@@ -285,14 +285,21 @@ void buildPages(VideoSettingsModel& m, ScreenServices& services, const std::func
     {
         std::vector<std::string> labels;
         std::string tip;
-        for (const GraphicsApi api : graphicsApiChoices()) {
+        const std::vector<GraphicsApi> choices = graphicsApiChoices();
+        for (const GraphicsApi api : choices) {
             const std::string key(graphicsApiTranslationKey(api));
             const std::string translated = tr(key);
             // (the game's language files name OpenGL and Vulkan only: a newer API shows the name its backend gives it instead of a raw key)
             labels.push_back(translated == key ? std::string(graphicsApiName(api)) : translated);
             tip += graphicsApiTooltip(api);
         }
-        b.cycle(0, 1, tr("options.graphicsApi"), tip + "\n\n" + tr("options.graphicsApi.restart"), Impact::None, std::move(labels), &GameOptions::graphicsApi, false);
+        auto& option = b.cycle(0, 1, tr("options.graphicsApi"), tip + "\n\n" + tr("options.graphicsApi.restart"), Impact::None, std::move(labels), &GameOptions::graphicsApi, false);
+        // (the list leaves out what this system has no use for, so a place in it is not the enum's number)
+        option.read = [choices](const GameOptions& g) {
+            const auto at = std::find(choices.begin(), choices.end(), g.graphicsApi);
+            return at == choices.end() ? 0 : static_cast<int>(at - choices.begin());
+        };
+        option.write = [choices](GameOptions& g, int v) { g.graphicsApi = choices[static_cast<std::size_t>(std::clamp(v, 0, static_cast<int>(choices.size()) - 1))]; };
     }
 
     // ---- Graphics: the preset, then what it sets ----

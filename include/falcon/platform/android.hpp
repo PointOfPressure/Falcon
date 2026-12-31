@@ -33,6 +33,10 @@ void setHost(Host host);
 
 // ---- called by the game ----
 
+// Which surface the app has handed over: it counts up each time one is given or taken away, so a Vulkan surface made before knows it is stale.
+[[nodiscard]] unsigned surfaceGeneration();
+[[nodiscard]] bool hasSurface();
+
 void setTouchHandler(std::function<void(int phase, int finger, double x, double y)> handler);  // phase: a Touch
 void showKeyboard(bool show);
 void openUrl(const std::string& url);

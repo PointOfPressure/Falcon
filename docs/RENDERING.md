@@ -430,3 +430,9 @@ Vulkan one cannot compile a pack's GLSL at run time.
 down. The projection and the `far` uniform reach the LOD radius (`WorldRenderer::sharedFarPlane`, 131 072 blocks at most), so the pack's fog, lighting and reflections
 treat LODs as ground; the circle of chunks is discarded by a wrapper round the pack's fragment `main`. A face is many blocks wide, so it shows one colour (the average of
 its block's picture). LODs cast no shadows and do not dissolve in. With Complementary on an RX 580 at 128 chunks: gbuffers 1.5 -> 5.2 ms, water 0.3 -> 3.0 ms.
+
+## Vulkan on Android
+
+The 64-bit Android builds carry the Vulkan renderer. The Graphics API setting on a phone lists OpenGL (ES 3.2) and, where the driver offers Vulkan 1.3 with what the
+renderer reads, Vulkan; a choice takes effect at the next start. The surface and swapchain are remade when the app leaves the screen and comes back
+(`src/platform/android/glfw_android.cpp`, `src/vulkan/vk_swapchain.cpp`). It has not yet been run on a phone or an emulator.

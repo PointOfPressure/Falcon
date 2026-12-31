@@ -1,9 +1,14 @@
 // The GLFW calls the game makes, on Android: one window that is the app's surface, an OpenGL ES 3.2 context from EGL, and input that the app queues from
-// its own thread. Only what Falcon calls is here; the declarations are GLFW's own header, so the rest of the program is the same as on a desktop.
+// its own thread. A window made without a context (GLFW_NO_API) is for Vulkan, which makes its surface on the same ANativeWindow. Only what Falcon calls is here; the declarations are GLFW's own header, so the rest of the program is the same as on a desktop.
 
 #include "falcon/platform/android.hpp"
 
 #define GLFW_INCLUDE_NONE
+#ifdef FALCON_HAS_VULKAN
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan_core.h>  // (before GLFW's header, which then declares its Vulkan calls)
+#include <vulkan/vulkan_android.h>
+#endif
 #include <GLFW/glfw3.h>
 
 #include <EGL/egl.h>
@@ -13,6 +18,7 @@
 #include <dlfcn.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -29,6 +35,7 @@ struct GLFWwindow {
     void* user = nullptr;
     bool close = false;
     bool es = false;
+    bool vulkan = false;  // no context: the Vulkan renderer draws on the ANativeWindow itself
     GLFWmousebuttonfun mouseButton = nullptr;
     GLFWkeyfun key = nullptr;
     GLFWcharfun character = nullptr;
@@ -54,6 +61,7 @@ struct State {
     ANativeWindow* pending = nullptr;  // the surface the app has now
     ANativeWindow* current = nullptr;  // the surface EGL draws on (game thread)
     bool surfaceChanged = false;
+    std::atomic<unsigned> generation{0};  // of `current`
     bool closeAsked = false;
 
     // game thread only
@@ -81,6 +89,14 @@ void log(const char* what) { __android_log_print(ANDROID_LOG_ERROR, "falcon", "%
 
 void readSize() {
     State& s = state();
+    if (s.context == EGL_NO_CONTEXT && s.current != nullptr) {
+        const int w = ANativeWindow_getWidth(s.current), h = ANativeWindow_getHeight(s.current);
+        if (w > 0 && h > 0) {
+            s.width = w;
+            s.height = h;
+        }
+        return;
+    }
     EGLint w = 0, h = 0;
     if (s.surface != EGL_NO_SURFACE && eglQuerySurface(s.display, s.surface, EGL_WIDTH, &w) && eglQuerySurface(s.display, s.surface, EGL_HEIGHT, &h) && w > 0 && h > 0) {
         s.width = w;
@@ -106,9 +122,14 @@ void adoptSurface() {
     State& s = state();
     if (!s.surfaceChanged) return;
     s.surfaceChanged = false;
-    dropSurface();
+    dropSurface();  // (a Vulkan surface holds its own reference to the window, so letting ours go here is safe for it too)
     s.current = s.pending;
     s.pending = nullptr;
+    ++s.generation;
+    if (s.current != nullptr && s.context == EGL_NO_CONTEXT) {
+        s.width = ANativeWindow_getWidth(s.current);
+        s.height = ANativeWindow_getHeight(s.current);
+    }
     if (s.current != nullptr && s.context != EGL_NO_CONTEXT) {
         s.surface = eglCreateWindowSurface(s.display, s.config, s.current, nullptr);
         if (s.surface == EGL_NO_SURFACE || !eglMakeCurrent(s.display, s.surface, s.surface, s.context)) log("the screen's surface could not be used");
@@ -156,6 +177,12 @@ void requestClose() {
     s.changed.notify_all();
 }
 
+unsigned surfaceGeneration() { return state().generation.load(); }
+bool hasSurface() {
+    State& s = state();
+    const std::lock_guard<std::mutex> lock(s.mutex);
+    return !s.surfaceChanged && s.current != nullptr;
+}
 void setHost(Host host) { state().host = std::move(host); }
 void setTouchHandler(std::function<void(int, int, double, double)> handler) { state().touch = std::move(handler); }
 void showKeyboard(bool show) {
@@ -195,10 +222,19 @@ void glfwWindowHintString(int, const char*) {}
 
 GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
     auto& s = state();
-    if (g_clientApi != GLFW_OPENGL_ES_API) return nullptr;  // (there is no desktop OpenGL here, and no renderer that draws without a context)
+    const bool noContext = g_clientApi == GLFW_NO_API;
+    if (!noContext && g_clientApi != GLFW_OPENGL_ES_API) return nullptr;  // (there is no desktop OpenGL here)
     {   // the app starts the game once it has a surface; one that went away again is waited for
         std::unique_lock<std::mutex> lock(s.mutex);
         s.changed.wait_for(lock, std::chrono::seconds(10), [&] { return (s.surfaceChanged && s.pending != nullptr) || s.current != nullptr; });
+    }
+    if (noContext) {
+        const std::lock_guard<std::mutex> lock(s.mutex);
+        falcon::android::adoptSurface();
+        if (s.current == nullptr) return nullptr;
+        s.window = new GLFWwindow();
+        s.window->vulkan = true;
+        return s.window;
     }
     s.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (s.display == EGL_NO_DISPLAY || !eglInitialize(s.display, nullptr, nullptr)) {
@@ -239,6 +275,11 @@ GLFWwindow* glfwCreateWindow(int, int, const char*, GLFWmonitor*, GLFWwindow*) {
 void glfwDestroyWindow(GLFWwindow* window) {
     auto& s = state();
     if (window == nullptr || window != s.window) return;
+    if (window->vulkan) {  // (the app's surface stays: an OpenGL window may be made on it next)
+        s.window = nullptr;
+        delete window;
+        return;
+    }
     {
         const std::lock_guard<std::mutex> lock(s.mutex);
         falcon::android::dropSurface();
@@ -285,7 +326,8 @@ void glfwPollEvents() {
         std::unique_lock<std::mutex> lock(s.mutex);
         falcon::android::adoptSurface();
         // The app is not on the screen: there is nothing to draw on, so the game waits here until it is back.
-        while (s.surface == EGL_NO_SURFACE && !s.closeAsked && s.context != EGL_NO_CONTEXT) {
+        const bool vulkan = s.window != nullptr && s.window->vulkan;
+        while ((vulkan ? s.current == nullptr : s.surface == EGL_NO_SURFACE && s.context != EGL_NO_CONTEXT) && !s.closeAsked) {
             s.changed.wait(lock, [&] { return s.surfaceChanged || s.closeAsked; });
             falcon::android::adoptSurface();
         }
@@ -382,5 +424,42 @@ const char* glfwGetClipboardString(GLFWwindow*) {
     s.clipboard = s.host.getClipboard ? s.host.getClipboard() : std::string();
     return s.clipboard.c_str();
 }
+
+#ifdef FALCON_HAS_VULKAN
+namespace {
+PFN_vkGetInstanceProcAddr vulkanLoader() {
+    static void* library = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+    static const auto get = library != nullptr ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library, "vkGetInstanceProcAddr")) : nullptr;
+    return get;
+}
+}  // namespace
+
+int glfwVulkanSupported() { return vulkanLoader() != nullptr ? GLFW_TRUE : GLFW_FALSE; }
+
+GLFWvkproc glfwGetInstanceProcAddress(VkInstance instance, const char* name) {
+    const auto get = vulkanLoader();
+    if (get == nullptr) return nullptr;
+    if (instance == VK_NULL_HANDLE && std::string_view(name) == "vkGetInstanceProcAddr") return reinterpret_cast<GLFWvkproc>(get);
+    return reinterpret_cast<GLFWvkproc>(get(instance, name));
+}
+
+const char** glfwGetRequiredInstanceExtensions(uint32_t* count) {
+    static const char* extensions[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+    *count = 2;
+    return extensions;
+}
+
+VkResult glfwCreateWindowSurface(VkInstance instance, GLFWwindow*, const VkAllocationCallbacks* allocator, VkSurfaceKHR* surface) {
+    auto& s = state();
+    const auto get = vulkanLoader();
+    const auto create = get != nullptr ? reinterpret_cast<PFN_vkCreateAndroidSurfaceKHR>(get(instance, "vkCreateAndroidSurfaceKHR")) : nullptr;
+    const std::lock_guard<std::mutex> lock(s.mutex);
+    if (create == nullptr || s.current == nullptr) return VK_ERROR_INITIALIZATION_FAILED;
+    VkAndroidSurfaceCreateInfoKHR info{};
+    info.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
+    info.window = s.current;
+    return create(instance, &info, allocator, surface);
+}
+#endif
 
 }  // extern "C"

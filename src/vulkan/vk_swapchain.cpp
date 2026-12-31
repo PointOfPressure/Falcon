@@ -2,6 +2,9 @@
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#ifdef __ANDROID__
+#include "falcon/platform/android.hpp"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -38,6 +41,11 @@ struct Swapchain {
     std::vector<VkSemaphore> renderDone;  // one per image: signalled by the frame's submission, waited for by the present
     bool vsync = true;
     std::atomic<bool> dirty = true;  // (also set by the presenting thread)
+#ifdef __ANDROID__
+    unsigned generation = 0;             // of the app's surface the VkSurfaceKHR was made on; 0: the one the renderer started with
+    std::atomic<bool> surfaceLost = false;
+    std::uint32_t askedWidth = 0, askedHeight = 0;
+#endif
 };
 Swapchain g_swap;
 
@@ -92,18 +100,59 @@ void destroySwapchainObjects(bool destroyHandle) {
     }
 }
 
+#ifdef __ANDROID__
+// The app's window is taken away when it leaves the screen and another is given when it is back: the VkSurfaceKHR (and the swapchain on it) follow.
+bool followSurface() {
+    Core& c = core();
+    if (!android::hasSurface()) return false;
+    const unsigned now = android::surfaceGeneration();
+    if (g_swap.generation == 0) g_swap.generation = now;
+    if (g_swap.generation == now && !g_swap.surfaceLost) return true;
+    waitPresented(nullptr);
+    api::vkDeviceWaitIdle(c.device);
+    destroySwapchainObjects(false);
+    if (g_swap.handle != VK_NULL_HANDLE) api::vkDestroySwapchainKHR(c.device, g_swap.handle, nullptr);
+    g_swap.handle = VK_NULL_HANDLE;
+    if (c.surface != VK_NULL_HANDLE) api::vkDestroySurfaceKHR(c.instance, c.surface, nullptr);
+    c.surface = VK_NULL_HANDLE;
+    g_swap.dirty = true;
+    if (glfwCreateWindowSurface(c.instance, c.window, nullptr, &c.surface) != VK_SUCCESS) {
+        g_swap.surfaceLost = true;  // (tried again at the next frame)
+        return false;
+    }
+    g_swap.generation = now;
+    g_swap.surfaceLost = false;
+    VkBool32 supported = VK_FALSE;
+    api::vkGetPhysicalDeviceSurfaceSupportKHR(c.physical, c.queueFamily, c.surface, &supported);
+    return supported == VK_TRUE;
+}
+#endif
+
 // Makes (or remakes) the swapchain to fit the window. False when it cannot be made now (the window is minimised).
 bool ensureSwapchain() {
     Core& c = core();
     std::uint32_t fw = 0, fh = 0;
     framebufferSize(fw, fh);
     if (fw == 0 || fh == 0) return false;
+#ifdef __ANDROID__
+    if (!followSurface()) return false;
+    // (what was asked for, not what was given: a driver that rounds the size must not have the swapchain remade every frame)
+    if (g_swap.handle != VK_NULL_HANDLE && !g_swap.dirty && g_swap.askedWidth == fw && g_swap.askedHeight == fh) return true;
+#else
     if (g_swap.handle != VK_NULL_HANDLE && !g_swap.dirty && g_swap.extent.width == fw && g_swap.extent.height == fh) return true;
+#endif
 
     waitPresented(nullptr);
     api::vkDeviceWaitIdle(c.device);
     VkSurfaceCapabilitiesKHR caps{};
-    check(api::vkGetPhysicalDeviceSurfaceCapabilitiesKHR(c.physical, c.surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+    const VkResult queried = api::vkGetPhysicalDeviceSurfaceCapabilitiesKHR(c.physical, c.surface, &caps);
+#ifdef __ANDROID__
+    if (queried == VK_ERROR_SURFACE_LOST_KHR) {
+        g_swap.surfaceLost = true;
+        return false;
+    }
+#endif
+    check(queried, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
     if ((caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT) == 0) throw std::runtime_error("Vulkan: the swapchain cannot be copied onto");
 
     std::uint32_t count = 0;
@@ -154,6 +203,10 @@ bool ensureSwapchain() {
     info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     info.preTransform = caps.currentTransform;
+#ifdef __ANDROID__
+    // The game draws upright: the system's compositor turns the picture for a phone held sideways.
+    if ((caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) != 0) info.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+#endif
     info.compositeAlpha = alpha;
     info.presentMode = mode;
     info.clipped = VK_TRUE;
@@ -168,6 +221,10 @@ bool ensureSwapchain() {
     g_swap.format = chosen.format;
     g_swap.extent = extent;
     g_swap.dirty = false;
+#ifdef __ANDROID__
+    g_swap.askedWidth = fw;
+    g_swap.askedHeight = fh;
+#endif
     count = 0;
     api::vkGetSwapchainImagesKHR(c.device, made, &count, nullptr);
     g_swap.images.resize(count);
@@ -290,8 +347,18 @@ void showFrame(const PresentJob& job) {
         queueFrame(f, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE);
         return;
     }
+#ifdef __ANDROID__
+    if (got == VK_ERROR_SURFACE_LOST_KHR) {
+        g_swap.surfaceLost = true;
+        queueFrame(f, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE);
+        return;
+    }
+    // (SUBOPTIMAL is what every frame of a turned phone answers with the identity transform: the picture is right, and a new swapchain would say the same)
+    if (got != VK_SUBOPTIMAL_KHR) check(got, "vkAcquireNextImageKHR");
+#else
     if (got == VK_SUBOPTIMAL_KHR) g_swap.dirty = true;
     else check(got, "vkAcquireNextImageKHR");
+#endif
 
     check(api::vkResetCommandPool(c.device, f.presentPool, 0), "vkResetCommandPool");
     VkCommandBufferBeginInfo bi{};
@@ -322,7 +389,13 @@ void showFrame(const PresentJob& job) {
     pi.pSwapchains = &g_swap.handle;
     pi.pImageIndices = &index;
     const VkResult r = api::vkQueuePresentKHR(c.queue, &pi);
+#ifdef __ANDROID__
+    if (r == VK_ERROR_OUT_OF_DATE_KHR) g_swap.dirty = true;
+    else if (r == VK_ERROR_SURFACE_LOST_KHR) g_swap.surfaceLost = true;
+    else if (r == VK_SUBOPTIMAL_KHR) {}
+#else
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) g_swap.dirty = true;
+#endif
     else if (r != VK_SUCCESS) check(r, "vkQueuePresentKHR");
 }
 
@@ -414,7 +487,12 @@ void presentBackbuffer() {
     if (!c.frameBegun) return;  // (nothing was drawn this frame)
     Backbuffer& bb = g_backbuffer;
     Frame& f = frame();
-    if (!c.presentable || c.surface == VK_NULL_HANDLE || bb.color.image == VK_NULL_HANDLE || !ensureSwapchain()) {
+#ifdef __ANDROID__
+    const bool noSurface = false;  // (one that could not be made again is retried by ensureSwapchain)
+#else
+    const bool noSurface = c.surface == VK_NULL_HANDLE;
+#endif
+    if (!c.presentable || noSurface || bb.color.image == VK_NULL_HANDLE || !ensureSwapchain()) {
         submitFrame();
         advanceFrame();
         return;
